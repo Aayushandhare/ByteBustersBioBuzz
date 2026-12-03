@@ -17,6 +17,8 @@ import org.firstinspires.ftc.teamcode.Mechanisms.MecanumDrive;
  *   B               - hold: sorter servos go to 1, release: back to 0
  *   Back            - reset the IMU heading (do this while the robot faces away from you)
  *
+ * Shooter motors: always at full power (1) while running.
+ *
  * LED: green when either distance sensor sees something, red when neither does.
  */
 @TeleOp(name = "BioBuzz Full TeleOp")
@@ -75,6 +77,11 @@ public class BioBuzzFullTeleOp extends OpMode {
         intake.setPollenServoSpeed(liftServoSpeed);
         intake.setFrontIntakeMotorSpeed(intakeSpeed);
         intake.setbackIntakeMotorSpeed(intakeSpeed);
+
+        // ---------------- Shooters ----------------
+        // Both shooter motors run at full power the whole time the OpMode is running.
+        intake.setNectarShooterSpeed(1);
+        intake.setPollenShooterSpeed(1);
 
         // ---------------- Switch servos (right bumper) ----------------
         if (gamepad1.right_bumper) {
