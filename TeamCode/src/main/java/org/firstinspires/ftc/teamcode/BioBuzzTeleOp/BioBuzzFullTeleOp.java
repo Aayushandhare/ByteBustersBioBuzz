@@ -13,11 +13,12 @@ import org.firstinspires.ftc.teamcode.Mechanisms.MecanumDrive;
  *   Left stick      - drive forward/back and strafe left/right (field-relative)
  *   Right stick X   - turn
  *   A (tap)         - flip the direction of the intakes and lift servos
- *   Right bumper    - hold: switch servos go to 1, release: back to 0
+ *   Right bumper    - hold: both switch servos go to their 0 limit, release: both back to 1
  *   B               - hold: sorter servos go to 1, release: back to 0
  *   Back            - reset the IMU heading (do this while the robot faces away from you)
  *
- * Shooter motors: always at full power (1) while running.
+ * Shooter motors: always held at their target speeds (encoder ticks per second) while running:
+ *   nectar = NECTAR_SHOOTER_VELOCITY, pollen = POLLEN_SHOOTER_VELOCITY.
  *
  * LED: green when either distance sensor sees something, red when neither does.
  */
@@ -33,6 +34,17 @@ public class BioBuzzFullTeleOp extends OpMode {
     double liftServoSpeed = 1.0;
     double intakeSpeed = -1.0;
 
+    // Target speed for each shooter motor, in encoder ticks per second.
+    // Full speed for a goBILDA 6000 RPM motor is about 2800 ticks per second.
+    // "final" means it never changes while the OpMode runs. Change these numbers to tune each shooter.
+    static final double NECTAR_SHOOTER_VELOCITY = 1960; // 70% of full speed
+    static final double POLLEN_SHOOTER_VELOCITY = 1550; // about 55% of full speed (was 1400)
+
+    // Servo position for the middle of the switch servos' travel (0 = one limit, 1 = the other).
+    // If "center" isn't quite right on the robot, nudge this number (for example 0.45 or 0.55).
+    // Not used right now (RB sends both switches to their limit); kept for easy switching back.
+    static final double SWITCH_CENTER = 0.5;
+
     @Override
     public void init() {
         // drive.init() sets the motor directions and initializes the IMU
@@ -40,6 +52,8 @@ public class BioBuzzFullTeleOp extends OpMode {
         // tion (logo UP, USB FORWARD).
         drive.init(hardwareMap);
         intake.init(hardwareMap);
+        // Shooters hold a set SPEED using their encoders (the encoder wires must be plugged in).
+        intake.useShooterEncoders();
 
         // Make the direction the robot faces right now count as "forward".
         drive.resetYaw();
@@ -79,13 +93,19 @@ public class BioBuzzFullTeleOp extends OpMode {
         intake.setbackIntakeMotorSpeed(intakeSpeed);
 
         // ---------------- Shooters ----------------
-        // Both shooter motors run at full power the whole time the OpMode is running.
-        intake.setNectarShooterSpeed(1);
-        intake.setPollenShooterSpeed(1);
+        // Each shooter holds its own target speed the whole time the OpMode is running.
+        // The hub adds power by itself when a shot or a low battery slows the wheel down.
+        intake.setNectarShooterVelocity(NECTAR_SHOOTER_VELOCITY);
+        intake.setPollenShooterVelocity(POLLEN_SHOOTER_VELOCITY);
 
         // ---------------- Switch servos (right bumper) ----------------
+        // Holding RB moves BOTH switch servos all the way to their 0 limit.
+        // Letting go sends BOTH back to the 1 limit.
+        // (To send the nectar switch to its center instead, put SWITCH_CENTER
+        //  in place of 0 on the nectar line.)
         if (gamepad1.right_bumper) {
-            intake.setSwitchPosition(0);
+            intake.setNectarSwitchPosition(0);
+            intake.setPollenSwitchPosition(0);
         } else {
             intake.setSwitchPosition(1);
         }
@@ -111,6 +131,18 @@ public class BioBuzzFullTeleOp extends OpMode {
         telemetry.addData("Heading (deg)", "%.1f", drive.getHeadingDegrees());
         telemetry.addData("Lift servo speed", liftServoSpeed);
         telemetry.addData("Intake speed", intakeSpeed);
+        // Compare the real shooter speeds to the target. They should be close.
+        telemetry.addData("Nectar shooter target", NECTAR_SHOOTER_VELOCITY);
+        telemetry.addData("Nectar shooter actual", "%.0f", intake.getNectarShooterVelocity());
+        telemetry.addData("Pollen shooter target", POLLEN_SHOOTER_VELOCITY);
+        telemetry.addData("Pollen shooter actual", "%.0f", intake.getPollenShooterVelocity());
+        // Troubleshooting: why won't the shooters hold their target speed?
+        telemetry.addData("Nectar shooter power", "%.2f", intake.getNectarShooterPower());
+        telemetry.addData("Pollen shooter power", "%.2f", intake.getPollenShooterPower());
+        telemetry.addData("Nectar shooter mode", intake.getNectarShooterMode());
+        telemetry.addData("Pollen shooter mode", intake.getPollenShooterMode());
+        telemetry.addData("Nectar shooter PIDF", intake.getNectarShooterPIDF());
+        telemetry.addData("Pollen shooter PIDF", intake.getPollenShooterPIDF());
         telemetry.addData("Nectar sensor detects", intake.isNectarDetected());
         telemetry.addData("Pollen sensor detects", intake.isPollenDetected());
         telemetry.addData("Something detected", intake.isAnythingDetected());
