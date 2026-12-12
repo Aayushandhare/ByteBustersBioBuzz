@@ -18,7 +18,7 @@ public class ExampleTeleOp extends OpMode {
     @Override
     public void init()
     {
-        follower = Constants.create(hardwareMap);
+       // follower = Constants.create(hardwareMap);
     }
 
     @Override

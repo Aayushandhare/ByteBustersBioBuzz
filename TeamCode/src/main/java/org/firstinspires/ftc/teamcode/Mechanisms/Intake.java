@@ -127,6 +127,112 @@ public class Intake {
         nectarShooter.setVelocity(ticksPerSecond);
     }
 
+    // ---------------- Shooter PROPORTIONAL speed control (our own, instead of the hub's) ----------------
+    // Why: the hub's built-in speed control (RUN_USING_ENCODER) has an "I" (integral) part.
+    // While a shot slows the wheel down, the I part keeps piling up extra power, and it is
+    // still pushing when the wheel gets back to speed, so the wheel OVERSHOOTS the target.
+    // Our controller has no I part, so nothing piles up.
+    //
+    // How it works, every loop:
+    //   error = target speed - actual speed          (positive = too slow, negative = too fast)
+    //   power = target * SHOOTER_KF                   (base power that roughly gives the target speed)
+    //         + error  * SHOOTER_KP                   (proportional fix: bigger error = bigger push)
+    //
+    // Why we need the base power (kF): with ONLY kP, the power is 0 when the error is 0, so the
+    // wheel would always slow down below the target. kF supplies the power to hold the speed,
+    // and kP only fixes the difference.
+    //
+    // TUNING (change one number at a time, test, repeat):
+    //   SHOOTER_KF: run with SHOOTER_KP = 0. Adjust kF until "actual" is close to the target.
+    //   SHOOTER_KP: raise it until the wheel recovers quickly after a shot.
+    //               If the speed wobbles up and down or overshoots, lower it.
+    // "static" (and not final) so both shooters share them and they're easy to change in one place.
+    public static double SHOOTER_KF = 1.0 / SHOOTER_MAX_TICKS_PER_SEC; // full power ~= 2800 ticks/sec
+    public static double SHOOTER_KP = 0.001;  // 100 ticks/sec too slow -> +0.1 power
+
+    // ---- "Trim": a slow correction that removes the last bit of error ----
+    // Problem: with only kF + kP, the speed settled about 100 ticks/sec BELOW the target,
+    // because kP only pushes while there is an error, so some error always stays.
+    // Fix: every loop, the trim adds a little power: TRIM_GAIN x error.
+    //   - Far from target (big error)  -> bigger step.
+    //   - Close to target (small error) -> smaller step.
+    //   - At the target (error 0)       -> trim stops changing and holds that power.
+    // So the amount it raises the power by gets smaller as the speed gets closer, and the speed
+    // ends up ON the target instead of 100 below.
+    //
+    // Two safety limits stop it from causing overshoot after a shot (the old problem):
+    //   TRIM_ZONE: trim only changes when the speed is within this many ticks/sec of the target.
+    //              A shot makes a BIG drop, outside the zone, so trim doesn't pile up during it.
+    //              kF + kP handle the big recovery; trim only fixes the small leftover error.
+    //   TRIM_MAX:  trim can never add or remove more than this much power.
+    // TUNING: if the speed creeps to the target too slowly, raise TRIM_GAIN a little.
+    //         If it wobbles above and below the target, lower TRIM_GAIN.
+    public static double TRIM_GAIN = 0.00002;  // power added per loop, per tick/sec of error
+    public static double TRIM_ZONE = 150;      // ticks/sec
+    public static double TRIM_MAX = 0.25;      // power
+
+    // Each shooter remembers its own trim between loops (that's why these are fields).
+    private double nectarTrim = 0;
+    private double pollenTrim = 0;
+
+    // Call this ONCE in init() INSTEAD of useShooterEncoders().
+    // RUN_WITHOUT_ENCODER means the hub does NOT do its own speed control; we do it in code.
+    // The encoder still counts, so getVelocity() still works (encoder wires must be plugged in).
+    public void useShooterProportionalControl()
+    {
+        pollenShooter.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        nectarShooter.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+    }
+
+    // Call these EVERY loop. They read the speed and set the power to move toward the target.
+    public void updateNectarShooter(double targetTicksPerSecond)
+    {
+        double error = targetTicksPerSecond - nectarShooter.getVelocity();
+        nectarTrim = updateTrim(nectarTrim, targetTicksPerSecond, error);
+        nectarShooter.setPower(shooterPower(targetTicksPerSecond, error, nectarTrim));
+    }
+    public void updatePollenShooter(double targetTicksPerSecond)
+    {
+        double error = targetTicksPerSecond - pollenShooter.getVelocity();
+        pollenTrim = updateTrim(pollenTrim, targetTicksPerSecond, error);
+        pollenShooter.setPower(shooterPower(targetTicksPerSecond, error, pollenTrim));
+    }
+
+    // Adjust the trim a little, by an amount that shrinks as the error shrinks.
+    private double updateTrim(double trim, double target, double error)
+    {
+        if (target <= 0) {
+            return 0;  // shooter is off: forget the trim
+        }
+        if (Math.abs(error) < TRIM_ZONE) {
+            trim += error * TRIM_GAIN;
+        }
+        // Keep trim between -TRIM_MAX and +TRIM_MAX.
+        return Math.max(-TRIM_MAX, Math.min(TRIM_MAX, trim));
+    }
+
+    // The shared math for both shooters: base power + proportional fix + trim.
+    private double shooterPower(double target, double error, double trim)
+    {
+        if (target <= 0) {
+            return 0;
+        }
+        double power = target * SHOOTER_KF + error * SHOOTER_KP + trim;
+        // Keep the power between 0 and 1. We never go below 0, because spinning the
+        // shooter backwards to slow it down would waste battery and be rough on the motor.
+        return Math.max(0, Math.min(1, power));
+    }
+
+    // The current trim, so we can show it on telemetry.
+    public double getNectarTrim()
+    {
+        return nectarTrim;
+    }
+    public double getPollenTrim()
+    {
+        return pollenTrim;
+    }
+
     // Read the actual speed (ticks per second) so we can show it on telemetry.
     public double getPollenShooterVelocity()
     {

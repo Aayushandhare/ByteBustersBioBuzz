@@ -43,10 +43,6 @@ public class MecanumDrive {
         imu.initialize(new IMU.Parameters(RevOrientation));
 
 
-
-        // "Motor FR" needs to match exactly as in configuration
-
-
         frontLeftMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         frontRightMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         backLeftMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);

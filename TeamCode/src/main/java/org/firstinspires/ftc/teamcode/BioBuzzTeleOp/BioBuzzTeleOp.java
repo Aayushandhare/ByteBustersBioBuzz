@@ -23,6 +23,11 @@ public class BioBuzzTeleOp extends OpMode
         drive.init(hardwareMap);
 
         intake.init(hardwareMap);
+
+        // Field-relative driving needs to know which way is "forward".
+        // The IMU remembers its old heading between OpMode runs, so we reset it here:
+        // whatever way the robot faces during INIT becomes "forward".
+        drive.resetYaw();
     }
 
     public void loop() {
@@ -50,6 +55,12 @@ public class BioBuzzTeleOp extends OpMode
         telemetry.addData("Gamepad1.leftStick X:", gamepad1.left_stick_x);
 
         drive.driveFieldRelative(forward, strafe, rotate);
+
+        // Back button: make the direction the robot faces right now the new "forward".
+        if (gamepad1.backWasPressed()) {
+            drive.resetYaw();
+        }
+        telemetry.addData("Heading (deg)", "%.1f", drive.getHeadingDegrees());
 
 
     }

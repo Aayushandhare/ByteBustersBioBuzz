@@ -9,16 +9,23 @@ import org.firstinspires.ftc.teamcode.Mechanisms.MecanumDrive;
 /*
  * Full driver-controlled mode: omni (mecanum) driving plus all intake controls.
  *
+ * Driving is ROBOT-RELATIVE: stick UP always drives the way the robot's FRONT is pointing,
+ * no matter which way the robot is turned on the field. The IMU (gyro) is not used for driving,
+ * so the robot can't get "confused" about which way is forward.
+ * (We used to drive field-relative, where stick UP meant "away from the driver". That depended on
+ *  the IMU heading, and when the heading was off the robot sometimes reversed instead of going forward.)
+ *
  * Gamepad 1 controls:
- *   Left stick      - drive forward/back and strafe left/right (field-relative)
+ *   Left stick      - drive forward/back and strafe left/right (relative to the robot's front)
  *   Right stick X   - turn
  *   A (tap)         - flip the direction of the intakes and lift servos
  *   Right bumper    - hold: both switch servos go to their 0 limit, release: both back to 1
  *   B               - hold: sorter servos go to 1, release: back to 0
- *   Back            - reset the IMU heading (do this while the robot faces away from you)
+ *   D-pad up/down   - nectar shooter speed up/down by NECTAR_STEP (for tuning; shown on screen)
  *
  * Shooter motors: always held at their target speeds (encoder ticks per second) while running:
- *   nectar = NECTAR_SHOOTER_VELOCITY, pollen = POLLEN_SHOOTER_VELOCITY.
+ *   nectar = nectarShooterVelocity (starts at NECTAR_SHOOTER_VELOCITY, D-pad changes it),
+ *   pollen = POLLEN_SHOOTER_VELOCITY.
  *
  * LED: green when either distance sensor sees something, red when neither does.
  */
@@ -37,8 +44,17 @@ public class BioBuzzFullTeleOp extends OpMode {
     // Target speed for each shooter motor, in encoder ticks per second.
     // Full speed for a goBILDA 6000 RPM motor is about 2800 ticks per second.
     // "final" means it never changes while the OpMode runs. Change these numbers to tune each shooter.
-    static final double NECTAR_SHOOTER_VELOCITY = 1960; // 70% of full speed
+    static final double NECTAR_SHOOTER_VELOCITY = 1750; // STARTING speed, about 62% of full (was 1800)
     static final double POLLEN_SHOOTER_VELOCITY = 1550; // about 55% of full speed (was 1400)
+
+    // The nectar speed can be changed DURING a run with the D-pad, so we can tune it without rebuilding.
+    // It is a normal field (not "final") because it changes. It starts at NECTAR_SHOOTER_VELOCITY.
+    // Each D-pad tap adds or subtracts NECTAR_STEP. MAX_SHOOTER_VELOCITY is about full motor speed.
+    // NOTE: this goes back to NECTAR_SHOOTER_VELOCITY every time the OpMode starts. When you find a
+    // speed you like, copy the number from the screen into NECTAR_SHOOTER_VELOCITY above.
+    double nectarShooterVelocity = NECTAR_SHOOTER_VELOCITY;
+    static final double NECTAR_STEP = 25;
+    static final double MAX_SHOOTER_VELOCITY = 2800;
 
     // Servo position for the middle of the switch servos' travel (0 = one limit, 1 = the other).
     // If "center" isn't quite right on the robot, nudge this number (for example 0.45 or 0.55).
@@ -47,38 +63,33 @@ public class BioBuzzFullTeleOp extends OpMode {
 
     @Override
     public void init() {
-        // drive.init() sets the motor directions and initializes the IMU
-        // with the hub's orienta
-        // tion (logo UP, USB FORWARD).
+        // drive.init() sets the motor directions. (It also sets up the IMU,
+        // but this OpMode doesn't use the IMU for driving.)
         drive.init(hardwareMap);
         intake.init(hardwareMap);
-        // Shooters hold a set SPEED using their encoders (the encoder wires must be plugged in).
-        intake.useShooterEncoders();
-
-        // Make the direction the robot faces right now count as "forward".
-        drive.resetYaw();
+        // Shooters hold a set SPEED with OUR proportional control (see Intake.java), not the hub's.
+        // The hub's control overshot the target after each shot. Encoder wires must be plugged in.
+        intake.useShooterProportionalControl();
 
         // Put the servos in their "not pressed" positions before the match starts.
         intake.setSwitchPosition(0);
         intake.setSorterPosition(0);
 
-        telemetry.addLine("Initialized. Face the robot away from you before pressing START.");
+        telemetry.addLine("Initialized. Robot-centric: stick UP = drive toward the robot's front.");
     }
 
     @Override
     public void loop() {
-        // ---------------- Drive ----------------
-        // On the gamepad, pushing a stick UP gives a NEGATIVE y value, so we flip it
-        // to make "stick up" mean "drive forward".
+        // ---------------- Drive (robot-relative) ----------------
+        // Note: left_stick_y is NOT flipped here even though stick UP reads negative;
+        // the motor directions in MecanumDrive make up for it, so stick UP still drives forward.
         double forward = gamepad1.left_stick_y;
-        double strafe =-gamepad1.left_stick_x;
-        double rotate =-gamepad1.right_stick_x;
-        drive.driveFieldRelative(forward, strafe, rotate);
+        double strafe = -gamepad1.left_stick_x;
+        double rotate = -gamepad1.right_stick_x;
 
-        // Back button: reset heading if field-relative driving gets turned around.
-        if (gamepad1.backWasPressed()) {
-            drive.resetYaw();
-        }
+        // drive() sends power straight to the wheels without looking at the IMU,
+        // so "forward" always means the robot's own front.
+        drive.drive(forward, strafe, rotate);
 
         // ---------------- Intake direction (A toggles) ----------------
         // aWasPressed() is true for only ONE loop per tap, so holding A flips once, not over and over.
@@ -92,11 +103,22 @@ public class BioBuzzFullTeleOp extends OpMode {
         intake.setFrontIntakeMotorSpeed(intakeSpeed);
         intake.setbackIntakeMotorSpeed(intakeSpeed);
 
+        // ---------------- Nectar shooter speed (D-pad up/down) ----------------
+        // dpadUpWasPressed() is true for only ONE loop per tap, so each tap changes the speed once.
+        if (gamepad1.dpadUpWasPressed()) {
+            nectarShooterVelocity += NECTAR_STEP;
+        }
+        if (gamepad1.dpadDownWasPressed()) {
+            nectarShooterVelocity -= NECTAR_STEP;
+        }
+        // Keep the speed between 0 and full speed, so lots of taps can never ask for an impossible speed.
+        nectarShooterVelocity = Math.max(0, Math.min(MAX_SHOOTER_VELOCITY, nectarShooterVelocity));
+
         // ---------------- Shooters ----------------
         // Each shooter holds its own target speed the whole time the OpMode is running.
-        // The hub adds power by itself when a shot or a low battery slows the wheel down.
-        intake.setNectarShooterVelocity(NECTAR_SHOOTER_VELOCITY);
-        intake.setPollenShooterVelocity(POLLEN_SHOOTER_VELOCITY);
+        // These must run EVERY loop: each call checks the speed and adjusts the power.
+        intake.updateNectarShooter(nectarShooterVelocity);
+        intake.updatePollenShooter(POLLEN_SHOOTER_VELOCITY);
 
         // ---------------- Switch servos (right bumper) ----------------
         // Holding RB moves BOTH switch servos all the way to their 0 limit.
@@ -128,11 +150,10 @@ public class BioBuzzFullTeleOp extends OpMode {
 
 
         // ---------------- Telemetry (shows on the Driver Station) ----------------
-        telemetry.addData("Heading (deg)", "%.1f", drive.getHeadingDegrees());
         telemetry.addData("Lift servo speed", liftServoSpeed);
         telemetry.addData("Intake speed", intakeSpeed);
         // Compare the real shooter speeds to the target. They should be close.
-        telemetry.addData("Nectar shooter target", NECTAR_SHOOTER_VELOCITY);
+        telemetry.addData("Nectar shooter target (D-pad)", "%.0f", nectarShooterVelocity);
         telemetry.addData("Nectar shooter actual", "%.0f", intake.getNectarShooterVelocity());
         telemetry.addData("Pollen shooter target", POLLEN_SHOOTER_VELOCITY);
         telemetry.addData("Pollen shooter actual", "%.0f", intake.getPollenShooterVelocity());
@@ -141,8 +162,12 @@ public class BioBuzzFullTeleOp extends OpMode {
         telemetry.addData("Pollen shooter power", "%.2f", intake.getPollenShooterPower());
         telemetry.addData("Nectar shooter mode", intake.getNectarShooterMode());
         telemetry.addData("Pollen shooter mode", intake.getPollenShooterMode());
-        telemetry.addData("Nectar shooter PIDF", intake.getNectarShooterPIDF());
-        telemetry.addData("Pollen shooter PIDF", intake.getPollenShooterPIDF());
+        // Error = target - actual. Positive = too slow, negative = too fast (overshoot).
+        telemetry.addData("Nectar shooter error", "%.0f", nectarShooterVelocity - intake.getNectarShooterVelocity());
+        telemetry.addData("Pollen shooter error", "%.0f", POLLEN_SHOOTER_VELOCITY - intake.getPollenShooterVelocity());
+        telemetry.addData("Shooter kP / kF", "%.5f / %.6f", Intake.SHOOTER_KP, Intake.SHOOTER_KF);
+        // Trim = the slow correction that removes the last bit of error (see Intake.java).
+        telemetry.addData("Nectar / Pollen trim", "%.3f / %.3f", intake.getNectarTrim(), intake.getPollenTrim());
         telemetry.addData("Nectar sensor detects", intake.isNectarDetected());
         telemetry.addData("Pollen sensor detects", intake.isPollenDetected());
         telemetry.addData("Something detected", intake.isAnythingDetected());

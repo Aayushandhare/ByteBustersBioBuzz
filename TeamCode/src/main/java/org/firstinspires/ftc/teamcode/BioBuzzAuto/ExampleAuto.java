@@ -47,11 +47,11 @@ public class ExampleAuto extends OpMode {
 
     @Override
     public void init() {
-        Scheduler.reset();
-
-        follower = Constants.create(hardwareMap);
-        follower.setPose(startPose);
-        follower.update();
+//        Scheduler.reset();
+//
+//        follower = Constants.create(hardwareMap);
+//        follower.setPose(startPose);
+//        follower.update();
     }
 
     @Override
